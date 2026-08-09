@@ -1,0 +1,140 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f5f7fb;
+  color: #172033;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 320px;
+  min-height: 280px;
+  margin: 0;
+  background: #f5f7fb;
+}
+
+.menu {
+  padding: 18px;
+}
+
+.header,
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eyebrow,
+.label {
+  margin: 0;
+  color: #68738a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+h1 {
+  margin: 3px 0 0;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+
+.badge {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.badge.pending { background: #e8edf5; color: #59657a; }
+.badge.ready { background: #dff7e8; color: #167042; }
+.badge.empty { background: #fff0c2; color: #805b00; }
+.badge.error { background: #ffe0dd; color: #a1261d; }
+
+.status-card {
+  margin: 18px 0 14px;
+  padding: 12px;
+  border: 1px solid #dce2ec;
+  border-radius: 12px;
+  background: white;
+}
+
+#page-status {
+  margin: 6px 0 3px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.substatus {
+  margin: 0;
+  color: #68738a;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.button {
+  min-height: 40px;
+  border: 1px solid #cbd4e2;
+  border-radius: 9px;
+  background: white;
+  color: #172033;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.button.primary {
+  border-color: #2457d6;
+  background: #2457d6;
+  color: white;
+}
+
+.button:hover:not(:disabled) { filter: brightness(0.97); }
+.button:disabled { cursor: wait; opacity: 0.55; }
+
+.action-status {
+  min-height: 34px;
+  margin: 10px 2px 0;
+  color: #3d4b63;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.action-status.error { color: #a1261d; }
+.action-status.success { color: #167042; }
+
+.footer {
+  border-top: 1px solid #e1e6ef;
+  padding-top: 11px;
+  color: #7a8497;
+  font-size: 10px;
+}
+
+.shortcuts {
+  text-align: right;
+  line-height: 1.4;
+  white-space: pre-line;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2457d6;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}

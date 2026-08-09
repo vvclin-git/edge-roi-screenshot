@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "ROI Screenshot",
+  "version": "0.1.2",
+  "description": "Select a region once, then capture and save that region with a keyboard shortcut.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "downloads",
+    "downloads.ui",
+    "offscreen"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "ROI Screenshot menu",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "select-region": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Select screenshot region"
+    },
+    "capture-region": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Capture selected region"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "shared.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

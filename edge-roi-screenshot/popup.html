@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ROI Screenshot</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main class="menu">
+      <header class="header">
+        <div>
+          <p class="eyebrow">ROI SCREENSHOT</p>
+          <h1>截圖工具</h1>
+        </div>
+        <span id="roi-badge" class="badge pending">檢查中</span>
+      </header>
+
+      <section class="status-card" aria-live="polite">
+        <p class="label">目前狀態</p>
+        <p id="page-status">正在檢查目前分頁…</p>
+        <p id="roi-status" class="substatus">—</p>
+      </section>
+
+      <div class="actions">
+        <button id="select-button" class="button primary" type="button">選取 ROI</button>
+        <button id="capture-button" class="button" type="button">擷取截圖</button>
+      </div>
+
+      <p id="action-status" class="action-status" role="status"></p>
+
+      <div class="footer">
+        <button id="refresh-button" class="link-button" type="button">重新整理狀態</button>
+        <div id="shortcuts" class="shortcuts" aria-live="polite">讀取快速鍵中…</div>
+      </div>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
