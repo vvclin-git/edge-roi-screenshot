@@ -1,80 +1,96 @@
-# ROI Screenshot 維護手冊
+# ROI Screenshot Maintenance Manual
 
-本文件是 GitHub repository 的維護與交接文件，對應目前 extension version `0.1.2`。
+This manual is the engineering reference for the Microsoft Edge ROI Screenshot extension. It describes the current architecture, runtime contracts, permissions, tests, troubleshooting steps, and release checks.
 
-## 1. 產品定位
+Current extension version: `0.1.2`
 
-ROI Screenshot 是一個 Microsoft Edge Manifest V3 extension，固定採用：
+## 1. Product scope and capture pipeline
+
+The extension captures the currently visible viewport of the active tab and crops it using a normalized ROI. It does not read or control video elements, player widgets, playback time, page titles, or media metadata.
+
+The production pipeline is:
 
 ```text
-目前可見分頁
-  -> captureVisibleTab()
-  -> normalized ROI crop
-  -> extension-origin Blob URL
+User action or keyboard command
+  -> prepareCapture in the content script
+  -> remove extension UI and wait for two animation frames
+  -> chrome.tabs.captureVisibleTab()
+  -> crop PNG using the stored normalized ROI
+  -> create an extension-origin Blob URL in the offscreen document
   -> chrome.downloads.download()
+  -> revoke the temporary Blob URL
 ```
 
-它是通用網頁 viewport 截圖工具，不是影片擷取器，也不依賴特定網站或播放器。
+The capture scope is the visible viewport only. Full-page scrolling and stitching are intentionally out of scope.
 
-## 2. 使用者可見功能
+## 2. User-facing behavior
 
 ### Popup
 
-點擊工具列圖示會開啟 Popup，提供：
+The popup is the primary user-facing control surface. It reports:
 
-- 目前分頁是否可用。
-- ROI 是否已設定。
-- 選取 ROI。
-- 擷取截圖。
-- 重新整理狀態。
-- Edge 實際註冊的兩組快速鍵。
+- Whether the current page supports the extension.
+- Whether a valid ROI is stored.
+- The currently configured Edge shortcuts.
+- The result of the most recent action.
 
-### 快速鍵
+The popup provides buttons to select an ROI, capture a screenshot, and refresh the displayed status. It is intentionally usable even when keyboard shortcuts are unavailable or conflict with another application.
 
-Manifest 預設值：
+### Keyboard commands
 
-| Command | 預設快速鍵 | 行為 |
+The command names are defined in `edge-roi-screenshot/manifest.json`:
+
+| Command | Default shortcut | Action |
 |---|---|---|
-| `select-region` | `Alt+Shift+C` | 在目前分頁進入 ROI 選取模式 |
-| `capture-region` | `Alt+Shift+S` | 準備頁面、擷取、裁切並下載 |
+| `select-region` | `Alt+Shift+C` | Enter ROI selection mode in the active tab. |
+| `capture-region` | `Alt+Shift+S` | Capture and save the current ROI. |
 
-使用者可以在 `edge://extensions/shortcuts` 改變設定；Popup 使用 `chrome.commands.getAll()` 顯示目前實際值，不應在 UI 寫死快速鍵文字。
+The default shortcut is not the source of truth after installation. Edge may change or clear it. The popup calls `chrome.commands.getAll()` and displays the values currently registered by Edge.
 
-### 輸出
+Users can configure shortcuts at `edge://extensions/shortcuts`.
 
-輸出位置：
+### Output
+
+Files are saved under:
 
 ```text
 Downloads/ROI-Screenshots/
 ```
 
-檔名格式：
+The filename format is:
 
 ```text
 capture_YYYYMMDD_HHMMSS_mmm.png
 ```
 
-檔名不包含頁面標題、播放時間或影片資訊。
+Filenames do not include the page title, video title, playback position, or other media information.
 
-## 3. 權限與安全邊界
+## 3. Permissions and security boundary
 
-`manifest.json` 目前使用：
+The production manifest currently declares:
 
-| Permission | 用途 |
+| Permission | Purpose |
 |---|---|
-| `activeTab` | 使用者透過 Popup/action/command 後操作目前分頁 |
-| `storage` | 儲存 normalized ROI |
-| `downloads` | 將裁切後 PNG 儲存到 Downloads |
-| `downloads.ui` | 隱藏 Edge download bubble/shelf，避免干擾影片觀看 |
-| `offscreen` | 建立 extension-origin Blob URL，避免 Data URL 的 Keep 確認 |
+| `activeTab` | Grants temporary access to the active page after a user action, popup action, or command. |
+| `storage` | Stores the normalized ROI in `chrome.storage.local`. |
+| `downloads` | Saves the cropped PNG to the Downloads directory. |
+| `downloads.ui` | Hides Edge's download bubble or shelf while the extension is loaded so a capture does not interrupt page viewing. |
+| `offscreen` | Creates an extension-origin Blob URL for the PNG before it is passed to the downloads API. |
 
-Content script 的 match 是 `<all_urls>`，但 production manifest 沒有額外 `host_permissions`。`edge://` 等瀏覽器內部頁面仍不支援一般 content script。
+The content script uses `<all_urls>` matches so the extension can support ordinary websites. The production manifest does not declare broad `host_permissions`.
 
-注意：`downloads.ui` 會影響目前 Edge profile 的下載 UI。它只隱藏下載介面，不是安全性繞過；SmartScreen、企業 DownloadRestrictions 或使用者明確的安全警告仍由 Edge 控制。
+The extension does not:
 
-## 4. ROI 狀態模型
+- Access an existing Edge profile in automated tests.
+- Read account credentials or save captured course footage as test fixtures.
+- Bypass DRM or browser security restrictions.
+- Support browser-internal pages such as `edge://...` or other protected browser UI.
 
-目前 ROI 儲存在 `chrome.storage.local` 的單一 key：
+The E2E harness makes a temporary copy of the extension and adds a test-only `<all_urls>` host permission so the capture API can be exercised consistently. That permission is not present in the production manifest.
+
+## 4. ROI data model and validation
+
+The shared ROI is stored in `chrome.storage.local` under one key:
 
 ```js
 {
@@ -87,72 +103,84 @@ Content script 的 match 是 `<all_urls>`，但 production manifest 沒有額外
 }
 ```
 
-所有值必須是有限數字、介於 `0` 和 `1`；寬高必須大於零。映射到實際 PNG 時會裁切到圖片邊界，支援不同 viewport、DPR 與截圖尺寸。
+Each ratio must be a finite number between `0` and `1`. The selection code normalizes forward and reverse drags to the same rectangle. A selection smaller than the minimum size is rejected without replacing an existing ROI.
 
-目前設計是全 extension 共用一組 ROI，不是 per-tab ROI。截圖只針對目前 active tab，而且有單一 background capture lock，因此多分頁只能依序操作。
+Before cropping, the normalized rectangle is mapped to the actual PNG dimensions and clipped to the image boundary. This protects the crop operation from browser zoom, device pixel ratio, viewport resizing, and rounding differences.
 
-## 5. 訊息介面
+The stored ROI is global to the extension, not per tab. A new selection replaces the shared ROI. Scrolling, zoom changes, full-screen mode, display scaling, or switching monitors can change the visible layout and may require selecting the ROI again.
 
-### Background 與 content script
+## 5. Message contracts
 
-| Message | 方向 | 回應/用途 |
+All asynchronous message handlers return an explicit result. Callers must handle both success and error responses; a rejected or missing response is treated as a failure and must release the capture lock.
+
+### Background and content script
+
+| Message | Direction | Contract |
 |---|---|---|
-| `selectRegion` | background -> content | 建立 ROI 選取 overlay |
-| `prepareCapture` | background -> content | 驗證 ROI、移除 extension UI、等待兩次 RAF；回 `{ready, error?}` |
-| `cropCapture` | background -> content | 傳入目前 viewport PNG；回 `{ok, downloadId?, filename?, error?}` |
-| `saveCapture` | content -> background | 將裁切後 PNG 交給 Blob/download pipeline |
-| `showToast` | background -> content | 顯示錯誤或結果提示 |
-| `getRoiStatus` | background -> content | 回報 `{ok, hasRoi, error?}` |
+| `selectRegion` | background -> content | Starts ROI selection mode and displays the selection overlay. |
+| `prepareCapture` | background -> content | Validates the page and ROI, removes extension UI, waits for two `requestAnimationFrame` cycles, and returns `{ ready: true }` or `{ ready: false, error }`. |
+| `cropCapture` | background -> content | Sends the visible-tab PNG for decoding and ROI cropping; returns `{ ok, error? }`. |
+| `saveCapture` | content -> background | Sends the cropped PNG into the Blob URL and downloads pipeline. |
+| `showToast` | background -> content | Displays a short success or error message in the page. |
+| `getRoiStatus` | background -> content | Returns `{ ok, hasRoi, error? }`. |
 
-### Popup 與 background
+### Popup and background
 
-| Message | 用途 |
+| Message | Contract |
 |---|---|
-| `popupGetStatus` | 取得目前分頁與 ROI 狀態 |
-| `popupSelectRegion` | 從 Popup 啟動 ROI 選取 |
-| `popupCaptureRegion` | 從 Popup 啟動完整擷取流程 |
+| `popupGetStatus` | Returns current page support, ROI, and shortcut status. |
+| `popupSelectRegion` | Starts ROI selection in the active tab. |
+| `popupCaptureRegion` | Starts the capture pipeline for the active tab. |
 
 ### Offscreen Blob helper
 
-| Message | 用途 |
+| Message | Contract |
 |---|---|
-| `offscreenCreateBlobUrl` | 將裁切 PNG Data URL 轉成 extension-origin Blob URL |
-| `offscreenRevokeBlobUrl` | 回收 Blob URL |
+| `offscreenCreateBlobUrl` | Converts a PNG Data URL into an extension-origin Blob URL and returns the URL. |
+| `offscreenRevokeBlobUrl` | Revokes a previously created Blob URL. |
 
-所有非同步訊息都應回傳明確結果；新增 listener 時不可留下無回應的 rejection。
+The offscreen document is created on demand by the background service worker. Blob URLs are revoked after the download starts, with a delayed fallback cleanup for slow downloads.
 
-## 6. 程式檔案責任
+## 6. File responsibilities
 
-| 檔案 | 責任 |
+| File | Responsibility |
 |---|---|
-| `edge-roi-screenshot/manifest.json` | Manifest、permissions、commands、popup、content script |
-| `background.js` | active tab、capture lock、prepare/capture/crop 協調、download UI、Blob pipeline |
-| `content.js` | overlay、拖曳、Escape、ROI storage、prepare、decode、canvas crop、toast |
-| `shared.js` | ROI 驗證、拖曳座標、圖片座標映射、timestamp filename；可由 Node require |
-| `popup.html/css/js` | 狀態選單、按鈕、快速鍵實際值顯示 |
-| `offscreen.html/js` | 建立及回收 Blob URL；不直接呼叫 downloads API |
-| `tests/roi.test.js` | 純函式單元測試 |
-| `tests/static.test.js` | manifest、引用檔案、權限、文字與 production 禁止依賴檢查 |
-| `tests/edge-e2e.cjs` | 真 Edge executable、隔離 profile、popup、ROI、PNG、下載與 viewport E2E |
+| `edge-roi-screenshot/manifest.json` | Manifest V3 metadata, permissions, commands, popup, content script, and offscreen document. |
+| `edge-roi-screenshot/background.js` | Active-tab access, capture lock, preparation handshake, visible-tab capture, download UI, and Blob URL pipeline. |
+| `edge-roi-screenshot/content.js` | ROI overlay, drag and Escape handling, ROI storage, preparation, PNG decoding, canvas crop, and page toasts. |
+| `edge-roi-screenshot/shared.js` | Pure ROI validation, normalization, coordinate mapping, clipping, and timestamp filename helpers. It can be loaded by Node tests. |
+| `edge-roi-screenshot/popup.html` | Popup structure and status/action elements. |
+| `edge-roi-screenshot/popup.css` | Popup layout, status cards, buttons, and visual states. |
+| `edge-roi-screenshot/popup.js` | Popup status loading, action messages, shortcut display, and error handling. |
+| `edge-roi-screenshot/offscreen.html` | Minimal document used by the offscreen API. |
+| `edge-roi-screenshot/offscreen.js` | Creates and revokes extension-origin Blob URLs. |
+| `tests/roi.test.js` | Pure ROI and filename helper tests. |
+| `tests/static.test.js` | Manifest references, permissions, documentation, UTF-8, and production static checks. |
+| `tests/edge-e2e.cjs` | Real Microsoft Edge executable, isolated profile, popup, ROI, capture, download, and viewport E2E checks. |
+| `README.md` | Public GitHub overview and installation guide. |
+| `docs/MAINTENANCE.md` | This engineering reference. |
 
-## 7. 本機測試
+## 7. Local verification
 
-### 純函式與靜態測試
+### Unit and static tests
+
+Run from the repository root:
 
 ```powershell
 node --test tests/*.test.js
 ```
 
-應包含：
+The current suite covers:
 
-- 正向/反向拖曳。
-- 最小選區與既有 ROI 保留。
-- NaN、Infinity、負值、超界、零尺寸。
-- 不同圖片尺寸、DPR/zoom 比例與邊界裁切。
-- 毫秒檔名格式。
-- manifest permissions、popup/offscreen 引用、UTF-8 與禁止的 video/currentTime 依賴。
+- Forward and reverse drags.
+- Minimum-size selection rejection.
+- Valid normalized ROI mapping at multiple image sizes.
+- NaN, Infinity, negative, greater-than-one, zero-size, and out-of-bounds values.
+- Timestamp filename format and millisecond uniqueness.
+- Manifest JSON, file references, permissions, commands, and UTF-8 text.
+- Absence of video-widget, playback-time, and player-specific production logic.
 
-### JavaScript 語法
+### JavaScript syntax checks
 
 ```powershell
 node --check edge-roi-screenshot\background.js
@@ -162,81 +190,89 @@ node --check edge-roi-screenshot\offscreen.js
 node --check tests\edge-e2e.cjs
 ```
 
-### 真 Edge E2E
+### Real Microsoft Edge E2E
+
+Use the bundled Node runtime and Playwright package rather than `npx`:
 
 ```powershell
 C:\Users\debug\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe tests\edge-e2e.cjs
 ```
 
-E2E 預設使用：
+The harness uses:
 
-- Node：`C:\Users\debug\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe`
-- Playwright package：`C:\Users\debug\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules\playwright`
-- Edge：`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`
+- Node: `C:\Users\debug\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe`
+- Playwright: `C:\Users\debug\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules\playwright`
+- Edge: `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`
 
-可用環境變數覆蓋：`EDGE_PATH`、`PLAYWRIGHT_PACKAGE`。
+The E2E test creates a temporary persistent Edge profile, local fixture page, temporary downloads directory, and `output/playwright/` diagnostics. On failure, retain the screenshot, console output, and trace for diagnosis. Do not use the user's existing Edge profile or account credentials.
 
-E2E 使用臨時 profile、localhost fixture、臨時 downloads 目錄與 `output/playwright/`。為了在沒有 browser-level user gesture 的自動化中測試 `captureVisibleTab`，harness 會建立 artifact extension copy 並額外加入 `<all_urls>` host permission；production `manifest.json` 不包含這個 host permission。不要將既有 Edge profile、登入狀態、帳號資料或影片內容納入測試。
+The automated E2E flow covers extension loading, popup status, shortcut text, ROI selection, normalized ROI storage, PNG dimensions and known pixels, overlay cleanup, completed downloads, scrolling, viewport changes, repeated capture, capture failures, and lock recovery.
 
-## 8. Edge 排錯流程
+### Manual Microsoft Edge gates
 
-### Popup 顯示找不到 extension script
+Automation does not replace these checks:
 
-1. 到 `edge://extensions/` 按 extension **Reload**。
-2. 回到目標網頁按 `Ctrl+R`。
-3. 確認不是 `edge://`、`chrome://`、PDF viewer 或其他瀏覽器內部頁面。
-4. 重新打開 Popup 檢查狀態。
+- Edge shortcut registration and conflicts at `edge://extensions/shortcuts`.
+- Coursera login, protected playback, and DRM behavior.
+- Windows Downloads location and the final opened image.
+- Display scaling, F11, player full-screen mode, and multiple-monitor behavior.
 
-Extension reload 不會自動把 content script 注入已經開啟的既有分頁。
+## 8. Troubleshooting
 
-### 快速鍵不一致或無反應
+### Popup says that the page is unsupported
 
-1. 開啟 `edge://extensions/shortcuts`。
-2. 確認 `select-region` 與 `capture-region` 已有按鍵。
-3. 回到 Popup 確認顯示值與 Edge 設定頁一致。
-4. 檢查是否與作業系統、輸入法或其他 extension 衝突。
+Check that the current tab is a normal web page rather than `edge://...`, `chrome://...`, an extension page, or another browser-internal view. Switch to an ordinary website and refresh the tab.
 
-自動 E2E 驗證 popup 顯示命令文字；Edge 實際快捷鍵是否被系統接受仍是人工驗收項目。
+### Popup cannot find the extension script
 
-### 下載仍是 `.crdownload` 或要求 Keep
+After reloading an unpacked extension, already-open tabs still contain the old content-script state. Click **Reload** at `edge://extensions/`, then press `Ctrl+R` in the target web page and reopen the popup.
 
-1. 確認 `edge://extensions/` 顯示 version `0.1.2`，並重新 Reload。
-2. 重新整理目標網頁。
-3. 確認 `manifest.json` 包含 `downloads.ui` 與 `offscreen`。
-4. 確認 `offscreen.html`、`offscreen.js` 與最新 background/content 檔案都在同一個 unpacked folder。
-5. 到 `edge://settings/downloads` 關閉「每次下載前詢問儲存位置」；此設定處理另存對話框，不是 SmartScreen。
-6. 到 `edge://policy` 檢查 `DownloadRestrictions`、`ExemptFileTypeDownloadWarnings`、`DownloadDirectory`。
-7. 若下載項目顯示 SmartScreen、dangerous、blocked 或 uncommon，保留該下載項目的詳細錯誤；不要用關閉防毒或安全政策作為一般修復。
+### Keyboard shortcut does nothing
 
-PNG/JPG/WebP 副檔名不是主要因素；目前實作已避免把 Data URL 直接交給 Edge，而是先建立 extension-origin Blob URL。
+1. Open `edge://extensions/shortcuts`.
+2. Check whether `select-region` and `capture-region` have assigned shortcuts.
+3. Resolve conflicts by assigning different shortcuts.
+4. Reopen the popup and confirm that it displays the values currently registered by Edge.
+5. Use the popup buttons as a fallback.
 
-### ROI 位置不對
+### Download remains `.crdownload` or asks for Keep
 
-- 重新框選 ROI。
-- 檢查頁面 zoom、F11、播放器全螢幕、顯示縮放與多螢幕切換。
-- 這個 extension 不會捲動拼接完整頁面。
+1. Confirm that the extension was reloaded after updating to version `0.1.2`.
+2. Confirm that `manifest.json` still includes `downloads.ui` and `offscreen`.
+3. Confirm that `offscreen.html` and `offscreen.js` are present in the unpacked extension folder.
+4. In `edge://settings/downloads`, disable **Ask where to save each file before downloading** if direct saving is desired.
+5. Check `edge://policy` for `DownloadRestrictions`, `ExemptFileTypeDownloadWarnings`, or `DownloadDirectory` policies.
+6. If Edge or SmartScreen classifies the file as dangerous, uncommon, or blocked, browser policy can still require manual confirmation. The extension cannot override that policy.
 
-### Coursera/DRM 畫面黑色
+The implementation uses an extension-origin Blob URL instead of passing the screenshot Data URL directly to `downloads.download`.
 
-這不是 ROI crop 的錯誤。Edge 截圖只能取得瀏覽器允許的可見像素；extension 不讀取或控制 video widget，也不繞過 DRM。需要人工在實際 Coursera 登入頁面驗收。
+### ROI is shifted or has transparent edges
+
+- Select the ROI again after changing browser zoom, F11, player full-screen mode, display scaling, or monitor.
+- Confirm that the selected rectangle is not too close to the page boundary.
+- Check the downloaded PNG dimensions and the crop rectangle in the E2E artifact.
+
+### Coursera or another protected player is black
+
+The extension captures rendered pixels from the visible tab and never accesses player internals. DRM or browser capture restrictions may produce black protected pixels. This is an expected manual acceptance boundary, not a reason to add video-widget logic.
 
 ## 9. Release checklist
 
-- [ ] 更新 `edge-roi-screenshot/manifest.json` version。
-- [ ] 確認 README、popup 文案與快速鍵描述一致。
-- [ ] 執行 `node --test tests/*.test.js`。
-- [ ] 執行所有 `node --check`。
-- [ ] 用真正 Edge executable 執行 `tests/edge-e2e.cjs`。
-- [ ] 確認 PNG 進入 `complete`，不是只看到 `.crdownload`。
-- [ ] 在 Edge 手動驗證 popup、快捷鍵、一般網頁、Coursera/DRM、Downloads、F11、全螢幕與顯示縮放。
-- [ ] 不提交 `output/playwright/` artifact、profile、登入資料、帳號、密碼、token 或影片內容。
-- [ ] `git status --short` 確認只包含預期程式與文件。
+- [ ] Update the version in `edge-roi-screenshot/manifest.json`.
+- [ ] Confirm that README, popup behavior, output path, shortcut descriptions, and limitations agree.
+- [ ] Run `node --test tests/*.test.js`.
+- [ ] Run all `node --check` commands.
+- [ ] Run `tests/edge-e2e.cjs` with the real Edge executable when the runtime is available.
+- [ ] Confirm that PNG downloads finish as `complete` rather than remaining `.crdownload`.
+- [ ] Manually check popup actions, shortcut registration, ordinary pages, Coursera/DRM behavior, Downloads behavior, zoom, F11, full-screen mode, and multiple monitors.
+- [ ] Do not include `output/playwright/` artifacts, temporary profiles, account data, credentials, or captured course footage in the release.
+- [ ] Run `git status --short` and review the complete staged file list before committing.
 
-## 10. 目前未支援的方向
+## 10. Explicitly unsupported directions
 
-- 每個 tab 獨立 ROI。
-- 多個背景分頁同時截圖。
-- 完整頁面 scroll stitching。
-- 讀取或控制播放器時間、影片標題或 widget DOM。
-- DRM 保護畫面繞過。
-- 自動化使用者既有 Edge profile、Coursera 登入狀態或 ChatGPT/Codex Chrome extension。
+- Per-tab ROI profiles.
+- Full-page scroll stitching.
+- Reading or controlling video/player DOM, playback time, titles, or media metadata.
+- DRM bypass or protected-pixel extraction.
+- Automatic operation of the user's existing Edge profile or Coursera account.
+- Dependence on Computer Use or the ChatGPT/Codex Chrome extension for Edge E2E.

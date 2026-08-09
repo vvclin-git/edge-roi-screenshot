@@ -41,8 +41,8 @@ It does not query or control video elements, player widgets, playback time, page
 
 1. Open any supported web page.
 2. Click the extension icon and check the status menu.
-3. Click **選取 ROI** / **Select ROI**, then drag a rectangle over the visible area.
-4. Open the extension menu again and click **擷取截圖** / **Capture screenshot**.
+3. Click **Select ROI**, then drag a rectangle over the visible area.
+4. Open the extension menu again and click **Capture screenshot**.
 5. The menu and page toast report whether the image was saved or why it failed.
 
 The keyboard shortcuts remain available:
